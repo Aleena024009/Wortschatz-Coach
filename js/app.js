@@ -1496,9 +1496,10 @@ const noteKey = (topic, section) => (section ? `${topic} › ${section}` : topic
 
 const isYouTube = (url) => /^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//.test(url);
 
-// On a phone every YouTube link opens in the YouTube app when it is installed, not in a browser tab
-// inside this app. Android: an intent link with the website as fallback. iPhone/iPad: youtube://,
-// and the website if the app did not open within a moment. Computers keep the normal new tab.
+// On a phone a YouTube link first tries the YouTube app, then the website. The app is asked from a hidden
+// frame, so a browser that cannot open apps (Brave shows "site can't be reached") never replaces this
+// page: if the app has not taken over within a moment, the video opens on youtube.com in a new tab.
+// Android: an intent link to the YouTube app. iPhone/iPad: youtube://. Computers keep the normal new tab.
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 const IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -1507,8 +1508,14 @@ function youTubeAppLink(href) {
   // youtu.be/ID → youtube.com/watch?v=ID, which both apps understand.
   const path = url.host === 'youtu.be' ? `/watch?v=${url.pathname.slice(1)}${url.search.replace(/^\?/, '&')}` : url.pathname + url.search;
   const web = `https://www.youtube.com${path}`;
-  if (IS_ANDROID) return { app: `intent://www.youtube.com${path}#Intent;scheme=https;package=com.google.android.youtube;S.browser_fallback_url=${encodeURIComponent(web)};end`, web };
+  if (IS_ANDROID) return { app: `intent://www.youtube.com${path}#Intent;scheme=https;package=com.google.android.youtube;end`, web };
   return { app: `youtube://www.youtube.com${path}`, web };
+}
+
+function openWebsite(web) {
+  const win = window.open(web, '_blank');
+  if (win) win.opener = null;
+  else location.href = web;
 }
 
 function openInYouTubeApp(e) {
@@ -1517,13 +1524,18 @@ function openInYouTubeApp(e) {
   e.preventDefault();
   e.stopPropagation();
   const { app, web } = youTubeAppLink(a.href);
-  if (IS_ANDROID) {
-    location.href = app;
-    return;
-  }
-  const fallback = setTimeout(() => { if (!document.hidden) location.href = web; }, 1500);
-  document.addEventListener('visibilitychange', () => clearTimeout(fallback), { once: true });
-  location.href = app;
+  let left = false;
+  const onHide = () => { if (document.hidden) left = true; };
+  document.addEventListener('visibilitychange', onHide);
+  window.addEventListener('blur', onHide);
+  const frame = h('iframe', { src: app, style: 'display:none', 'aria-hidden': 'true', tabindex: '-1' });
+  document.body.append(frame);
+  setTimeout(() => {
+    frame.remove();
+    document.removeEventListener('visibilitychange', onHide);
+    window.removeEventListener('blur', onHide);
+    if (!left && !document.hidden) openWebsite(web);
+  }, 1200);
 }
 
 // Videos for each topic, all from the YourGermanTeacher channel.
